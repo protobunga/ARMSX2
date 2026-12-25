@@ -95,6 +95,9 @@ object UsbDevices {
             .putInt(KEY_SUB.format(port), 0)
             .apply()
         push(port)
+        // Selecting/removing a Buzz port should immediately attach/release a physical USB set,
+        // even if the buzzers were plugged in before the setting was changed.
+        UsbRumble.refreshAttached()
         // Keep the lightgun's own state honest: it owns aiming, and it must not believe a gun is
         // attached once this port holds a drum kit.
         Lightgun.syncFromPort(port, type)

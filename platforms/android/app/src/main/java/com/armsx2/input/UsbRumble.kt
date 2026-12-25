@@ -44,6 +44,7 @@ object UsbRumble {
 
     private const val ACTION_PERMISSION = "com.armsx2.action.USB_RUMBLE_PERMISSION"
     private const val ACTION_DS3_PERMISSION = "com.armsx2.action.USB_DS3_PERMISSION"
+    private const val ACTION_BUZZ_PERMISSION = "com.armsx2.action.USB_BUZZ_PERMISSION"
 
     /** An open pad we can write reports to. */
     class Pad(
@@ -178,6 +179,9 @@ object UsbRumble {
     @Volatile private var ds3Rumble: List<DualShock3UsbInput> = emptyList()
     private val ds3Skipped = mutableSetOf<String>()
     private var ds3PermissionPending: String? = null
+    private val buzzInputs = linkedMapOf<String, BuzzUsbInput>()
+    private val buzzSkipped = mutableSetOf<String>()
+    private var buzzPermissionPending: String? = null
     private val main = Handler(Looper.getMainLooper())
     private var receiver: BroadcastReceiver? = null
     private var appContext: Context? = null
@@ -307,6 +311,14 @@ object UsbRumble {
                                 ds3Skipped.add(name)
                             refresh(app)
                         }
+                        ACTION_BUZZ_PERMISSION -> {
+                            val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
+                            val name = device?.deviceName ?: buzzPermissionPending
+                            if (name == buzzPermissionPending) buzzPermissionPending = null
+                            if (name != null && !intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false))
+                                buzzSkipped.add(name)
+                            refresh(app)
+                        }
                         UsbManager.ACTION_USB_DEVICE_ATTACHED -> refresh(app)
                         UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                             val gone = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
@@ -321,6 +333,7 @@ object UsbRumble {
             val filter = IntentFilter().apply {
                 addAction(ACTION_PERMISSION)
                 addAction(ACTION_DS3_PERMISSION)
+                addAction(ACTION_BUZZ_PERMISSION)
                 addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
             }
@@ -337,7 +350,13 @@ object UsbRumble {
         refresh(app)
     }
 
+    /** Re-scan when the emulated USB port selection changes without replugging hardware. */
+    fun refreshAttached() { appContext?.let(::refresh) }
+
     fun stop() {
+        buzzInputs.keys.toList().forEach(::closeBuzz)
+        buzzSkipped.clear()
+        buzzPermissionPending = null
         ds3Inputs.keys.toList().forEach(::closeDualShock3)
         ds3Skipped.clear()
         ds3PermissionPending = null
@@ -360,6 +379,67 @@ object UsbRumble {
         ds3Rumble = ds3Inputs.values.toList()
         input.stop()
         PadRouter.releaseDirectUsbSlot(input.port)
+    }
+
+    private fun closeBuzz(name: String) {
+        buzzInputs.remove(name)?.stop()
+    }
+
+    /** Each physical V1 set is a single HID interface representing FOUR Buzz players. USB port
+     * selection, not Android's gamepad enumeration, determines whether we should claim it.
+     * A second set can go on the other emulated USB port (eight players total).
+     */
+    private fun refreshBuzz(ctx: Context, usb: UsbManager) {
+        val devices = usb.deviceList.values.filter { BuzzUsbInput.matches(it) }.sortedBy { it.deviceId }
+        val names = devices.mapTo(mutableSetOf()) { it.deviceName }
+        val selected = (0..1).filter { UsbDevices.storedType(it) == "BuzzDevice" }
+        buzzInputs.keys.toList().forEach { name ->
+            val current = buzzInputs[name]
+            if (name !in names || current == null || current.port !in selected) closeBuzz(name)
+        }
+        buzzSkipped.retainAll(names)
+        if (buzzPermissionPending !in names) buzzPermissionPending = null
+        if (buzzPermissionPending != null || selected.isEmpty()) return
+
+        for (device in devices) {
+            val name = device.deviceName
+            if (name in buzzInputs || name in buzzSkipped) continue
+            val port = selected.firstOrNull { candidate ->
+                buzzInputs.values.none { it.port == candidate }
+            } ?: break
+            if (!usb.hasPermission(device)) {
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                    PendingIntent.FLAG_MUTABLE else 0
+                val intent = PendingIntent.getBroadcast(
+                    ctx, device.deviceId,
+                    Intent(ACTION_BUZZ_PERMISSION).setPackage(ctx.packageName), flags,
+                )
+                buzzPermissionPending = name
+                if (runCatching { usb.requestPermission(device, intent) }.isSuccess) return
+                buzzPermissionPending = null
+                buzzSkipped.add(name)
+                continue
+            }
+            val input = runCatching {
+                BuzzUsbInput.open(usb, device, port) { finished ->
+                    main.post {
+                        if (buzzInputs[name] === finished) {
+                            buzzSkipped.add(name)
+                            closeBuzz(name)
+                            refresh(ctx)
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (input == null) {
+                buzzSkipped.add(name)
+                Log.w(TAG, "Buzz! USB initialization failed for $name")
+                continue
+            }
+            buzzInputs[name] = input
+            input.start()
+            Log.i(TAG, "physical Buzz! USB set active on emulated port ${port + 1}")
+        }
     }
 
 
@@ -424,6 +504,7 @@ object UsbRumble {
 
     private fun refresh(ctx: Context) {
         val usb = ctx.getSystemService(Context.USB_SERVICE) as? UsbManager ?: return
+        refreshBuzz(ctx, usb)
         refreshDualShock3(ctx, usb)
         if (ds3PermissionPending == null) refreshRumble(ctx, usb)
     }

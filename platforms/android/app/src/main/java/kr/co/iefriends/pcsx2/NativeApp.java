@@ -308,6 +308,11 @@ public class NativeApp {
 	/** Pick a subtype for whatever device is in {@code port}; devices without subtypes ignore it. */
 	public static native void usbSetDeviceSubtype(int port, int subtype);
 
+	/** Deliver the complete physical four-player Buzz! HID button mask to an emulated Buzz device.
+	 * Bits 0-19 are red/yellow/green/orange/blue per player, as on USB VID:PID 054c:0002.
+	 * No-op if no game is running or this USB port is not a Buzz Controller. */
+	public static native void usbBuzzReport(int port, int buttons);
+
 	// ---- EyeToy camera (Controls, USB Devices) ---------------------------------
 
 	/** The device's cameras as one {@code "<camera id>\t<facing>"} per line, the facing numbered as

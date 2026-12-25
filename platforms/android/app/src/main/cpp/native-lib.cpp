@@ -2869,6 +2869,31 @@ Java_kr_co_iefriends_pcsx2_NativeApp_usbDeviceTypes(JNIEnv* env, jclass) {
     return env->NewStringUTF(out.c_str());
 }
 
+// Read the *physical* Logitech Buzz! V1 input through Android's USB host API and forward its
+// complete 20-bit state to the core's existing emulated Buzz controller. One USB device carries
+// all four players. Binding indices in usb-buzz.h use RED/BLUE/ORANGE/GREEN/YELLOW, whereas the
+// physical HID bits use RED/YELLOW/GREEN/ORANGE/BLUE for each player.
+extern "C" JNIEXPORT void JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_usbBuzzReport(JNIEnv*, jclass, jint port, jint buttons)
+{
+    if (port < 0 || port >= USB::NUM_PORTS || !VMManager::HasValidVM())
+        return;
+    if (EmuConfig.USB.Ports[port].DeviceType != DEVTYPE_BUZZ)
+        return;
+
+    static constexpr int HID_BIT_FOR_COLOR[5] = {0, 4, 3, 2, 1};
+    for (u32 player = 0; player < 4; player++)
+    {
+        for (u32 color = 0; color < 5; color++)
+        {
+            const u32 binding = player * 5 + color;
+            const u32 hid_bit = player * 5 + HID_BIT_FOR_COLOR[color];
+            USB::SetDeviceBindValue(static_cast<u32>(port), binding,
+                (buttons & (1u << hid_bit)) ? 1.0f : 0.0f);
+        }
+    }
+}
+
 extern "C"
 JNIEXPORT void JNICALL
 Java_kr_co_iefriends_pcsx2_NativeApp_usbSetDeviceSubtype(JNIEnv* env, jclass, jint port,
