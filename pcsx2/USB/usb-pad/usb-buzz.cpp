@@ -13,6 +13,18 @@
 #include "USB/usb-pad/usb-pad.h"
 #include <common/Console.h>
 
+#ifdef __ANDROID__
+#include <atomic>
+
+// The USB writer can read this even while the emulated device is being removed.
+static std::atomic<u8> s_buzz_lights[USB::NUM_PORTS]{};
+
+u8 USB::GetBuzzLights(u32 port)
+{
+	return s_buzz_lights[port].load(std::memory_order_relaxed);
+}
+#endif
+
 namespace usb_pad
 {
 	static const USBDescStrings desc_strings = {
@@ -122,6 +134,14 @@ namespace usb_pad
 
 	BuzzState::~BuzzState() = default;
 
+#ifdef __ANDROID__
+	static void buzz_reset_lights(USBDevice* dev)
+	{
+		const auto* s = USB_CONTAINER_OF(dev, BuzzState, dev);
+		s_buzz_lights[s->port].store(0, std::memory_order_relaxed);
+	}
+#endif
+
 	static void buzz_handle_control(USBDevice* dev, USBPacket* p,
 		int request, int value, int index, int length, uint8_t* data)
 	{
@@ -139,6 +159,24 @@ namespace usb_pad
 						break;
 				}
 				break;
+#ifdef __ANDROID__
+			case SET_REPORT:
+			{
+				// Wired Buzz V1 output report: reserved, players 1-4, reserved, reserved.
+				if (value != 0x0200 || index != 0 || length != 7)
+				{
+					p->status = USB_RET_STALL;
+					break;
+				}
+
+				const auto* s = USB_CONTAINER_OF(dev, BuzzState, dev);
+				u8 lights = 0;
+				for (u32 player = 0; player < 4; player++)
+					lights |= (data[player + 1] != 0) << player;
+				s_buzz_lights[s->port].store(lights, std::memory_order_relaxed);
+				break;
+			}
+#endif
 			case SET_IDLE:
 				break;
 			default:
@@ -193,6 +231,9 @@ namespace usb_pad
 	static void buzz_unrealize(USBDevice* dev)
 	{
 		BuzzState* s = USB_CONTAINER_OF(dev, BuzzState, dev);
+#ifdef __ANDROID__
+		buzz_reset_lights(dev);
+#endif
 		delete s;
 	}
 
@@ -230,7 +271,11 @@ namespace usb_pad
 
 		s->dev.speed = USB_SPEED_FULL;
 		s->dev.klass.handle_attach = usb_desc_attach;
+#ifdef __ANDROID__
+		s->dev.klass.handle_reset = buzz_reset_lights;
+#else
 		s->dev.klass.handle_reset = nullptr;
+#endif
 		s->dev.klass.handle_control = buzz_handle_control;
 		s->dev.klass.handle_data = buzz_handle_data;
 		s->dev.klass.unrealize = buzz_unrealize;

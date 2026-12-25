@@ -47,6 +47,7 @@ jobs:
         run: >-
           ./gradlew :app:assembleGithubRelease --stacktrace
           -Parmsx2.applicationId=com.armsx2.buzztest
+          -Parmsx2.versionCode=1089 -Parmsx2.versionName=2.6.2
           "-Parmsx2.appLabel=ARMSX2 Buzz Test"
 
       - name: Verify APK signature and package

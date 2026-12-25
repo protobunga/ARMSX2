@@ -2869,6 +2869,14 @@ Java_kr_co_iefriends_pcsx2_NativeApp_usbDeviceTypes(JNIEnv* env, jclass) {
     return env->NewStringUTF(out.c_str());
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_kr_co_iefriends_pcsx2_NativeApp_usbBuzzLights(JNIEnv*, jclass, jint port)
+{
+    if (port < 0 || port >= USB::NUM_PORTS || !VMManager::HasValidVM())
+        return 0;
+    return USB::GetBuzzLights(static_cast<u32>(port));
+}
+
 // Read the *physical* Logitech Buzz! V1 input through Android's USB host API and forward its
 // complete 20-bit state to the core's existing emulated Buzz controller. One USB device carries
 // all four players. Binding indices in usb-buzz.h use RED/BLUE/ORANGE/GREEN/YELLOW, whereas the

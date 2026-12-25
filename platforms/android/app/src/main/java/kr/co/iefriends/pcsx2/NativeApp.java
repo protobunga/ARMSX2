@@ -312,6 +312,7 @@ public class NativeApp {
 	 * Bits 0-19 are red/yellow/green/orange/blue per player, as on USB VID:PID 054c:0002.
 	 * No-op if no game is running or this USB port is not a Buzz Controller. */
 	public static native void usbBuzzReport(int port, int buttons);
+	public static native int usbBuzzLights(int port);
 
 	// ---- EyeToy camera (Controls, USB Devices) ---------------------------------
 

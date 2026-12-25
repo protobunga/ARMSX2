@@ -28,10 +28,35 @@ internal class BuzzUsbInput private constructor(
     private val buffer = ByteBuffer.allocateDirect(maxOf(BuzzUsbReports.REPORT_SIZE, endpoint.maxPacketSize))
     private val report = ByteArray(BuzzUsbReports.REPORT_SIZE)
     private var lastMask = 0
+    private val lightLock = Any()
 
     fun start() {
+        Thread(::driveLights, "buzz-led-${port + 1}").apply { isDaemon = true; start() }
         Thread(::read, "buzz-usb-${port + 1}").apply { isDaemon = true; start() }
     }
+
+    // Input can block indefinitely while no one presses a button. Service lights independently.
+    private fun driveLights() {
+        var sent = -1
+        val report = ByteArray(7)
+        while (active) {
+            val lights = NativeApp.usbBuzzLights(port)
+            if (lights != sent) {
+                for (player in 0..3)
+                    report[player + 1] = if ((lights and (1 shl player)) != 0) 0xFF.toByte() else 0
+                synchronized(lightLock) {
+                    if (!active) return
+                    if (writeLights(report)) sent = lights
+                }
+            }
+            Thread.sleep(if (lights == sent) 16L else 250L)
+        }
+    }
+
+    // HID SET_REPORT, output type, report ID zero. A failed transfer must not stop input.
+    private fun writeLights(report: ByteArray): Boolean = runCatching {
+        connection.controlTransfer(0x21, 0x09, 0x0200, iface.id, report, report.size, 50) == report.size
+    }.getOrDefault(false)
 
     private fun read() {
         try {
@@ -68,6 +93,7 @@ internal class BuzzUsbInput private constructor(
         // Prevent a held key surviving unplug, a USB reset or leaving the app.
         NativeApp.usbBuzzReport(port, 0)
         runCatching { request.cancel() }
+        synchronized(lightLock) { writeLights(ByteArray(7)) }
         runCatching { connection.releaseInterface(iface) }
         connection.close()
     }

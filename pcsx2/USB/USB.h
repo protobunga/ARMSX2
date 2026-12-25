@@ -34,6 +34,11 @@ namespace USB
 	std::span<const SettingInfo> GetDeviceSettings(const std::string_view device, u32 subtype);
 
 	std::span<const InputBindingInfo> GetDeviceBindings(u32 port);
+#ifdef __ANDROID__
+	/// One bit per physical Buzz light, in player order.
+	u8 GetBuzzLights(u32 port);
+#endif
+
 	float GetDeviceBindValue(u32 port, u32 bind_index);
 	void SetDeviceBindValue(u32 port, u32 bind_index, float value);
 
