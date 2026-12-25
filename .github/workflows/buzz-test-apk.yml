@@ -1,0 +1,67 @@
+name: Buzz test APK
+
+on:
+  push:
+    branches:
+      - ci/buzz-test-apk
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buzz-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Android Buzz test APK
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: platforms/android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install NDK and CMake
+        run: yes | sdkmanager "ndk;29.0.14206865" "cmake;3.31.6" >/dev/null || true
+
+      - name: Fetch shaderc third-party dependencies
+        run: python3 app/src/main/cpp/3rdparty/shaderc/utils/git-sync-deps
+
+      - name: Install Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Build standalone test APK
+        run: >-
+          ./gradlew :app:assembleGithubRelease --stacktrace
+          -Parmsx2.applicationId=com.armsx2.buzztest
+          "-Parmsx2.appLabel=ARMSX2 Buzz Test"
+
+      - name: Verify APK signature and package
+        run: |
+          set -euo pipefail
+          apk="$(find app/build/outputs/apk/github/release -name '*.apk' -print -quit)"
+          test -n "$apk"
+          tools="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -n "$tools"
+          "$tools" verify --verbose --print-certs "$apk"
+          "$(dirname "$tools")/aapt" dump badging "$apk" | grep -F "package: name='com.armsx2.buzztest'"
+          cp "$apk" "$GITHUB_WORKSPACE/ARMSX2-Buzz-Test.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: armsx2-buzz-test-apk
+          path: ARMSX2-Buzz-Test.apk
+          if-no-files-found: error
