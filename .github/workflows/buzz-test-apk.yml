@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - ci/buzz-test-apk
+      - buzz
   workflow_dispatch:
 
 permissions:

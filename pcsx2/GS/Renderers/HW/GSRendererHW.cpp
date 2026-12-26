@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "DebugTools/PineDraw.h"
+#include "VMManager.h"
 #include "GS/Renderers/HW/GSRendererHW.h"
 #include "GS/Renderers/HW/GSHwHack.h"
 #include "GS/Renderers/HW/GSDepthCoverage.h"
@@ -5067,6 +5068,17 @@ void GSRendererHW::Draw()
 		}
 
 		tmm = GetTextureMinMax(TEX0, MIP_CLAMP, m_vt.IsLinear(), false);
+
+		// Buzz! Junior: Jungle Party (SCES-54219) streams the score atlas over
+		// two alternating HUD buffers. Include the whole digit strip even for
+		// a single zero, whose UVs touch both edges of the first 16x16 block.
+		if ((TEX0.TBP0 == 0x3c00 || TEX0.TBP0 == 0x3e00) && TEX0.PSM == PSMT8 &&
+			TEX0.TBW == 4 && TEX0.TW == 8 && TEX0.TH == 8 && TEX0.CBP == TEX0.TBP0 + 0x1fc &&
+			m_vt.m_primclass == GS_SPRITE_CLASS && PRIM->FST &&
+			tmm.coverage.z <= 17 && tmm.coverage.w <= 161 && VMManager::GetDiscCRC() == 0x9408a0cc)
+		{
+			tmm.coverage = GSVector4i(0, 0, 32, 176);
+		}
 
 		// Snowblind games set TW/TH to 1024, and use UVs for smaller textures inside that.
 		// Such textures usually contain junk in local memory, so try to make them smaller based on UVs.
