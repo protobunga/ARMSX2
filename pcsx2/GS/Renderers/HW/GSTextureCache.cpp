@@ -2372,6 +2372,30 @@ bool GSTextureCache::SourceMemoHolds(SourceMemo& e, const GIFRegTEX0& TEX0, cons
 	return false;
 }
 
+// Expand the current local indices and palette into a draw-scoped RGBA texture.
+// Skip both the source map and hash cache. InvalidateTemporarySource owns cleanup.
+GSTextureCache::Source* GSTextureCache::CreateTransientIndexedSource(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA)
+{
+	if (m_temporary_source)
+		return nullptr;
+
+	const int width = 1 << TEX0.TW;
+	const int height = 1 << TEX0.TH;
+	GSTexture* texture = g_gs_device->CreateTexture(width, height, 1, GSTexture::Format::Color);
+	if (!texture)
+		return nullptr;
+
+	Source* src = new Source(TEX0, TEXA);
+	m_temporary_source = src;
+	src->m_texture = texture;
+	src->m_scale = 1.0f;
+	src->m_unscaled_size = GSVector2i(width, height);
+	m_source_memory_usage += texture->GetMemUsage();
+	AttachPaletteToSource(src, GSLocalMemory::m_psm[TEX0.PSM].pal, false, true);
+	src->Update(GSVector4i(0, 0, width, height));
+	return src;
+}
+
 GSTextureCache::Source* GSTextureCache::LookupSourceForDraw(const GIFRegTEX0& TEX0, const GIFRegTEXA& TEXA, const GIFRegCLAMP& CLAMP,
 	const GSVector4i& r, const GSVector2i* lod, bool possible_shuffle, bool linear, const GIFRegFRAME& frame, bool req_color, bool req_alpha)
 {
