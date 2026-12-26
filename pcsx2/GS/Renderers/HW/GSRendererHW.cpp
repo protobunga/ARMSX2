@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "DebugTools/PineDraw.h"
+#include "VMManager.h"
 #include "GS/Renderers/HW/GSRendererHW.h"
 #include "GS/Renderers/HW/GSHwHack.h"
 #include "GS/Renderers/HW/GSDepthCoverage.h"
@@ -5188,11 +5189,49 @@ void GSRendererHW::Draw()
 		}
 		else
 		{
-			if (!tex_psm.depth && TryResolveDeferredScratchAlias(TEX0, tmm.coverage, possible_shuffle, src))
+			// Jungle Party streams its score sheet through two alternating buffers.
+			// Keep moving and static sprites on the same GPU path. Only the texture
+			// is refreshed, so blending never requires a framebuffer round trip.
+			if (draw_sprite_tex && PRIM->FST && TEX0.PSM == PSMT8 && TEX0.TBW == 4 &&
+				TEX0.TW == 8 && TEX0.TH == 8 && (TEX0.TBP0 == 0x3c00 || TEX0.TBP0 == 0x3e00) &&
+				TEX0.CBP == TEX0.TBP0 + 0x1fc && !m_mem.m_clut.GetGPUTexture() &&
+				VMManager::GetDiscCRC() == 0x9408a0cc)
+			{
+				MaterializeDeferredScratchCopiesForRange(TEX0.TBP0, TEX0.TBP0 + 0x100);
+				src = g_texture_cache->CreateTransientIndexedSource(TEX0, m_cached_ctx.TEXA);
+
+				// The rolling strip contains 0 through 9 followed by another 0.
+				// Pad the entire strip, including fractional views between cells.
+				constexpr int strip_height = 11 * 16;
+				if (src && MIP_CLAMP.WMT == CLAMP_CLAMP && MIP_CLAMP.WMS == CLAMP_CLAMP &&
+					m_vt.m_min.t.y >= 0.0f && m_vt.m_max.t.y <= strip_height && m_vt.m_max.t.x <= 16.0f)
+				{
+					constexpr int pitch = 18;
+					constexpr int rows = strip_height + 2;
+					alignas(32) u32 pixels[rows][pitch];
+					for (int y = 0; y < rows; y++)
+					{
+						const int sy = std::clamp(y - 1, 0, rows - 3);
+						for (int x = 0; x < pitch; x++)
+							pixels[y][x] = m_mem.ReadTexel8(x, sy, TEX0, m_cached_ctx.TEXA);
+					}
+
+					if (src->m_texture->Update(GSVector4i(0, 0, pitch, rows), pixels, sizeof(pixels[0])))
+					{
+						for (u32 i = 0; i < m_vertex->next; i++)
+							m_vertex->buff[i].V += 16; // GS UVs use four fractional bits.
+						m_vt.m_min.t.y += 1.0f;
+						m_vt.m_max.t.y += 1.0f;
+						tmm = GetTextureMinMax(TEX0, MIP_CLAMP, m_vt.IsLinear(), false);
+					}
+				}
+			}
+
+			if (!src && !tex_psm.depth && TryResolveDeferredScratchAlias(TEX0, tmm.coverage, possible_shuffle, src))
 			{
 				deferred_scratch_alias = true;
 			}
-			else
+			else if (!src)
 			{
 				if (tex_psm.depth && !m_deferred_scratch_copies.empty())
 				{

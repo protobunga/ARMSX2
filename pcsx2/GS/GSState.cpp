@@ -4598,6 +4598,28 @@ void GSState::DrawRecordTail(u64 draw_serial)
 	// Update scissor, it may have been modified by a previous draw
 	m_env.CTXT[PRIM->CTXT].UpdateScissor();
 
+	// Jungle Party's first zero renders blank. Select the duplicate after nine
+	// before tracing UVs so coverage and sampling agree. Leave rolls untouched.
+	const GIFRegTEX0& sheet = m_context->TEX0;
+	if (PRIM->PRIM == GS_SPRITE && PRIM->TME && PRIM->FST && sheet.PSM == PSMT8 &&
+		(sheet.TBP0 == 0x3c00 || sheet.TBP0 == 0x3e00) && sheet.TBW == 4 &&
+		sheet.TW == 8 && sheet.TH == 8 && sheet.CBP == sheet.TBP0 + 0x1fc)
+	{
+		for (u32 i = 0; i + 1 < m_index->tail; i += 2)
+		{
+			GSVertex& a = m_vertex->buff[m_index->buff[i]];
+			GSVertex& b = m_vertex->buff[m_index->buff[i + 1]];
+			constexpr u16 cell = 16 * 16; // 16 texels in GS 12.4 coordinates
+			// The static and motion-blurred strips start at U = 0 and 32 texels.
+			if ((a.U == 0 || a.U == 2 * cell) && b.U == a.U + cell && a.V == cell && b.V == 0 &&
+				VMManager::GetDiscCRC() == 0x9408a0cc)
+			{
+				a.V = 11 * cell;
+				b.V = 10 * cell;
+			}
+		}
+	}
+
 	// A draw the renderer stands in for leaves what the rest of this tail leaves outside Draw(): the
 	// per-draw overlap state reset and the draw counts.
 	if (SkipMemoizedDraw())
